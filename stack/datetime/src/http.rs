@@ -57,9 +57,15 @@ pub fn parse(s: &str, now: i64) -> Option<i64> {
                 return None;
             }
             let (day, year) = (number(day, 2)?, number(year, 2)?);
-            let t = instant(whole_century(now) + year, month, day, time)?;
-            let t = if t > fifty_years_after(now) { instant(whole_century(now) + year - 100, month, day, time)? } else { t };
-            Some(t)
+            let year = whole_century(now) + year;
+            // The century is settled before the day is checked, so that a day
+            // the base year lacks is read in the year before it: 2100 has no
+            // 29 February, and from 2050 that date is 2000, which has one. A
+            // day past the end of its month orders as the day after it (29
+            // February of 2100 as 1 March), so a late year still steps back.
+            let t = days(year, month_number(month)?, day as u32) * 86_400 + seconds_of_day(time)?;
+            let year = if t > fifty_years_after(now) { year - 100 } else { year };
+            instant(year, month, day, time)
         }
         // asctime-date, whose day is two digits or a blank and one digit
         [name, month, day, time, year] if short_day(name) => instant(number(year, 4)?, month, number(day, 2)?, time),
@@ -98,10 +104,20 @@ fn fifty_years_after(now: i64) -> i64 {
 
 /// The instant of a date and a `hh:mm:ss` time, if both exist.
 fn instant(year: i64, month: &str, day: i64, time: &str) -> Option<i64> {
-    let month = MONTHS.iter().position(|m| *m == month)? as u32 + 1;
+    let month = month_number(month)?;
     if day < 1 || day > i64::from(days_in_month(year, month)) {
         return None;
     }
+    Some(days(year, month, day as u32) * 86_400 + seconds_of_day(time)?)
+}
+
+/// The number of `month`, 1 to 12.
+fn month_number(month: &str) -> Option<u32> {
+    Some(MONTHS.iter().position(|m| *m == month)? as u32 + 1)
+}
+
+/// The seconds after midnight that the `hh:mm:ss` `time` says, if it is a time.
+fn seconds_of_day(time: &str) -> Option<i64> {
     let bytes = time.as_bytes();
     if bytes.len() != 8 || bytes[2] != b':' || bytes[5] != b':' {
         return None;
@@ -110,5 +126,5 @@ fn instant(year: i64, month: &str, day: i64, time: &str) -> Option<i64> {
     if h > 23 || m > 59 || s > 59 {
         return None;
     }
-    Some(days(year, month, day as u32) * 86_400 + h * 3600 + m * 60 + s)
+    Some(h * 3600 + m * 60 + s)
 }

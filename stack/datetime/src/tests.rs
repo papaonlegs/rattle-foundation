@@ -297,6 +297,9 @@ fn a_two_digit_year_is_the_one_within_50_years_of_now() {
     // 1994-11-06: "00" is 2000, whose 29 February exists, six years ahead;
     // 1900, the year in the century of `now` with those digits, had none.
     assert_eq!(http::parse("Tuesday, 29-Feb-00 00:00:00 GMT", 784_111_777), Some(951_782_400));
+    // 2050-01-01: "00" is 2100, whose 29 February does not exist, so the
+    // century is settled first and the day read in 2000, 50 years behind.
+    assert_eq!(http::parse("Tuesday, 29-Feb-00 00:00:00 GMT", 2_524_608_000), Some(951_782_400));
     // A date more than 50 years ahead is still the year before: from 2085
     // "99" would be 2199, past 2135, so it reads 2099.
     assert_eq!(http::parse("Thursday, 01-Jan-99 00:00:00 GMT", 3_629_145_600), Some(4_070_908_800));
