@@ -98,6 +98,13 @@ def difference(reference, got, panic_statuses=RATTLE_PANIC):
         return f"exit status: rustc's {reference.status}, Rattle's {got.status}"
     if got.out != reference.out:
         ours, theirs = got.out.splitlines(), reference.out.splitlines()
+        if ours == theirs:
+            # Only the line endings differ, so no line does: name the byte instead of a line past the last one.
+            at = next((i for i, (a, b) in enumerate(zip(reference.out, got.out)) if a != b),
+                      min(len(reference.out), len(got.out)))
+            near = slice(max(0, at - 8), at + 8)
+            return (f"output: the same lines, but the line endings differ at byte {at + 1}: "
+                    f"rustc's {reference.out[near]!r}, Rattle's {got.out[near]!r}")
         line = next((i for i, (a, b) in enumerate(zip(ours, theirs)) if a != b), min(len(ours), len(theirs)))
         return (f"output, first at line {line + 1}: rustc's {theirs[line] if line < len(theirs) else '(ended)'!r}, "
                 f"Rattle's {ours[line] if line < len(ours) else '(ended)'!r}")

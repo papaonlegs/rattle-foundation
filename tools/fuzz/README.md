@@ -43,6 +43,9 @@ and a fault, deadlock, missing or unknown outcome, or failed interpreter command
 | `slow` | either build timed out, the reference program timed out, or the interpreter ran out of time or steps |
 | `generator` | rustc refused the program or the reference program ended abnormally |
 
+Output is compared byte for byte, so a difference only in the line endings counts as `differs`. When no line differs, the
+report names the first byte that does, rather than a line that neither program printed.
+
 A seed that is not `same` is kept in `fuzz-out/seed-N/`: `p.rt`, `p.rs` and `report.txt`. The same seed gives the same program
 as long as `generate.py` is unchanged, so keep the files, not only the number.
 

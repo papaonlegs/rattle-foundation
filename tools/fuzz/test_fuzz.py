@@ -680,6 +680,15 @@ class Difference(unittest.TestCase):
         self.assertIn("line 2", run.difference(ran(out=b"1\n2\n"), ran(out=b"1\n3\n")))
         self.assertIn("(ended)", run.difference(ran(out=b"1\n2\n"), ran(out=b"1\n")))
 
+    def test_a_difference_only_in_the_line_endings_names_a_byte_and_not_an_absent_line(self):
+        for reference, got in ((b"1\n2\n", b"1\n2"), (b"1\r\n2\r\n", b"1\n2\n")):
+            with self.subTest(reference=reference, got=got):
+                found = run.difference(ran(out=reference), ran(out=got))
+                self.assertIsNotNone(found, "a differing output is a difference")
+                self.assertNotIn("(ended)", found)
+                self.assertIn("line endings differ", found)
+                self.assertEqual(reduce.kind_of(found), "output")
+
     def test_another_exit_status(self):
         self.assertIn("exit status", run.difference(ran(), ran(run.RATTLE_PANIC[0])))
 
