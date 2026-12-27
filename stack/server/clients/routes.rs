@@ -14,6 +14,15 @@ fn main() {
         .route("POST", "/bin/:item", Box::new(|c| Response::text(201, &String::from_utf8_lossy(c.body))))
         .route("HEAD", "/status", Box::new(|_| Response::text(200, "up")));
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    println!("{}", listener.local_addr().unwrap().port());
-    server::serve(listener, router).unwrap();
+    let port = listener.local_addr().unwrap().port();
+    #[cfg(not(https))]
+    let server = server::Server::new(listener).unwrap();
+    #[cfg(https)]
+    let server = {
+        use std::path::Path;
+        let tls = https::Tls::from_pem_files(Path::new("server.pem"), Path::new("server.key")).unwrap();
+        https::server(listener, tls).unwrap()
+    };
+    println!("{port}");
+    server.serve(router).unwrap();
 }

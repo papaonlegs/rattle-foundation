@@ -44,8 +44,8 @@ This RFC uses these words only for these things.
 | Command | Today | With this RFC |
 |---|---|---|
 | `cargo rattle pack [FOLDER]` | Exists. Makes `NAME-VERSION.zip`, prints its sha256 | Unchanged |
-| `cargo rattle add URL` | Exists. Downloads, checks the hash, writes `{version, url, sha256}` | Unchanged. An argument that does not start with `https://` or `file:///` is a name |
-| `cargo rattle add NAME`, `update`, `audit` | New | Look up a name; take newer versions; compare the lock with the index |
+| `cargo rattle add URL` | Exists. Downloads, checks the hash, writes `{version, url, sha256}` | Unchanged. Any argument that does not start with `https://` or `file:///` is an address if it has a `/`, else a name |
+| `cargo rattle add NAME` or `ADDRESS`, `update`, `audit` | New | Look up a package; take newer versions; compare the lock with the index |
 | `cargo rattle publish URL`, `yank`, `unyank`, `owners` | New | Add one record by pull request |
 | `cargo rattle proof-status` | Exists. Prints a "proved" mark from `rattle.toml` | Unchanged (see section 5) |
 
@@ -60,6 +60,7 @@ This RFC uses these words only for these things.
   "packages": {
     "http": {
       "version": "0.1.1",
+      "from": "github.com/someone/http",
       "url": "https://github.com/someone/http/releases/download/v0.1.1/http-0.1.1.zip",
       "sha256": "b2bc88467c1dc2631530efd32d636ecca9c60eb32e458be6627638e58e6e7d86"
     }
@@ -67,7 +68,9 @@ This RFC uses these words only for these things.
 }
 ```
 
-While there are no copies (section 3), `mirrors` stays empty and `add` writes none. If `http` has `requires`, `add` also adds those packages, at the least version that meets every `requires`. `cargo rattle audit` lists yanked versions with their reason, and any version whose hash in the index differs from your lock. That must never happen.
+While there are no copies (section 3), `mirrors` stays empty and `add` writes none. If `http` has `requires`, `add` also adds those packages, at the least version that meets every `requires`. It copies `from` from each record, once `crates.bzl` takes that key.
+
+`add` also takes the address, as in `cargo rattle add github.com/someone/http`: it looks the address up in `search.json`, which has the `from` of each package, and adds that package under its short name, if the record itself has that `from`. If more than one name has that address, it adds none and lists them. For an index in a folder it reads the package files instead. An index served without its website has no `search.json`, so there only the name works. `cargo rattle audit` lists yanked versions with their reason, and any version whose hash in the index differs from your lock. That must never happen.
 
 ## Publishing
 
@@ -77,7 +80,7 @@ Run `cargo rattle pack`, upload the archive as a release asset of your repositor
 cargo rattle publish https://github.com/someone/http/releases/download/v0.1.1/http-0.1.1.zip
 ```
 
-It downloads the archive, builds the record from the archive's `Rattle.json`, forks the index, adds one line to `packages/ht/http.json` and opens a pull request. The bot validates and merges it, usually within ten minutes, or comments why not. The first version of a name makes you its owner.
+It downloads the archive, builds the record from the archive's `Rattle.json` and the address and commit you give, forks the index, adds one line to `packages/ht/http.json` and opens a pull request. The bot validates and merges it, usually within ten minutes, or comments why not. The first version of a name makes you its owner.
 
 `cargo rattle yank http 0.1.0 "unsound contract of Request::parse"` appends a yank record. Locks that name that version go on building, as with Go's [`retract`](https://go.dev/ref/mod#go-mod-file-retract) ("Builds that depend on retracted versions should continue to work"), but `add` and `update` skip it.
 
@@ -111,33 +114,36 @@ JSON Lines: one object per line, UTF-8, `\n`, no blank line. The file after a ch
 | `t` | Other keys, in this order | Meaning |
 |---|---|---|
 | `owners` | `github`: list of `{"id": number, "login": text}` | Who may add records from now on; the latest counts. First line of every file. `login` is display only, see below |
-| `version` | `vers`, `url`, `sha256`, `size`, `crates`, `requires`, `rattle`, `description`, `license`, `repository` | One published version |
+| `version` | `vers`, `from`, `commit`, `folder`, `repository_id`, `url`, `sha256`, `size`, `crates`, `requires`, `rattle`, `description`, `license`, `repository` | One published version |
 | `yank` | `vers`, `reason` | Do not choose this version |
 | `unyank` | `vers` | Undo the latest `yank` of it |
 
 For `version`:
 
 - `vers` is three numbers without leading zeros, as `_check_version` requires ("needs a version of three numbers, like \"0.1.0\"").
+- `from` is the package's address, as in [the RFC for packages](0000-packages.md#which-project-a-requires-means). In one index a name belongs to one address: once a version of a name has a `from`, only versions of that project are added, each with the same. Every new record has it, once the validator reads it. Records listed before that stay valid, but no `requires` can name their versions. Who may list a package under an address is for each index to decide. If it wasn't the project's owner, the record says so (how is open, see question 10).
+- `commit` is the commit the version comes from, 40 or 64 lowercase hex digits, and `folder` the package's folder as the repository writes it, left out at its top. `from` is the repository's address and then that folder, in lowercase. Two folders of one repository that differ only in case, such as `Hex` and `hex`, get one address, so an index can refuse the second one. "Comes from there" means that the archive's files are those of that folder at that commit, apart from what packing adds. The index lists the version only if so. For an address under its own domain both are left out, and the index vouches instead; its pages say which of the two vouches.
+- `repository_id` is the host's numeric id of the repository, left out for a host that has none. With it a rename can be followed, and a freed name that somebody else took is noticed. Each new version's id is compared with the one before. What an index does when they differ is open, see question 10.
 - `url` is `https://`, a lowercase host name, and a path of letters, digits, `-._~` and `/`, with `%` and two upper case hex digits for any other byte (the extension also takes `file:///`; the index does not). It has no port (the port is 443), user name, query or fragment, no empty, `.` or `..` part, and at most 1,024 characters. An escape may not stand for a letter, a digit, one of `-._~`, `/`, `\` or a control. So a URL has one spelling, and no part of it changes where a runner connects or what it sends. Its host is in `hosts.txt`. `repository` has the same form, but its host is never asked and needs no entry. `sha256` is 64 lowercase hex digits.
 - `size` is the archive's bytes, at most 32 MiB: `_MOST_BYTES = 32 << 20` in `crates.bzl` ("The largest archive, in bytes. A package is source code."), and `MOST_BYTES` in `stack/cargo-rattle`.
-- `crates` is the sorted crate names of the manifest. `requires` is the manifest's `requires`. `crates.bzl` refuses that key today (`_LATER = ["requires"]`), so it is `{}` until step 3 of the RFC for packages. `rattle` is the manifest's commit hint, left out if absent.
-- Every name in `requires` has a package file in the index at `main`, with a `version` record for exactly the version asked for that is not yanked then; at most 32 names. A name that nobody owns yet could be taken later by anyone, and `add` would then pull that package into every user of this one. A version can only ask for what was merged before it, so no cycle can exist. A later yank of a required version breaks nothing: locks keep building, and `add` skips it, as for any yank.
+- `crates` is the sorted crate names of the manifest. `requires` is the manifest's `requires`. `crates.bzl` refuses that key today (`_LATER = ["requires"]`), so new records have `{}` until step 3 of the RFC for packages. Each entry is then `{"version", "from"}`, in that order. A `cargo rattle` from before that step fails on plain `add NAME` once a package's newest version has such an entry, and its `update` stops altogether as soon as it picks such a version. So a release that reads the new form comes before the first such record, and users have to install it. A record with the short form, a version alone, stays as it is. A tool that can't read the short form skips the whole record, never only the requirement, and says so, without failing. `rattle` is the manifest's commit hint, left out if absent.
+- Every name in `requires` has a package file in the index at `main`, with a `version` record for exactly the version asked for that is not yanked then, and `from` has to be the address listed under that name; at most 32 names. A name that nobody owns yet could be taken later by anyone, and `add` would then pull that package into every user of this one. A version can only ask for what was merged before it, so no cycle can exist. A later yank of a required version breaks nothing: locks keep building, and `add` skips it, as for any yank.
 - `description` and `reason` have no control character, no character that changes direction (U+061C, U+200E, U+200F, U+202A to U+202E, U+2066 to U+2069), no zero-width or filler character, no variation selector and no space but U+0020, and do not begin or end with a space: such characters make a line read other than it is written. Every other field that the website or the bot shows is ASCII.
 - `login` is for display. It is the login that GitHub gives the account when the record merges: the bot reads it from the pull request for the author and from the approving review for an added owner, and the validator refuses an `owners` record with another (case ignored). Nothing is decided by it: V3 reads ids, since a login can be renamed and then claimed by someone else. The website shows it as plain text beside the id and links nothing from it.
 - `description` (at most 280 characters, optional), `license` (an [SPDX](https://spdx.org/licenses/) expression, required) and `repository` (an `https://` URL, optional) are **written by the author into the record**, since the extension rejects unknown manifest keys and a new key would change a trusted file for no gain. `publish` takes them from flags or `rattle.toml`. The validator checks their form, not their truth.
 
-The rest comes from the archive's manifest. The validator builds the record from it and requires the line to be byte for byte the same: compact JSON, keys in the table's order (`json.dumps(record, separators=(",", ":"), ensure_ascii=False)`). So the index holds no claim about name, version, crates or requirements that the archive does not make.
+`from`, `commit`, `folder` and `repository_id` are given when publishing and checked against the repository. The rest comes from the archive's manifest. The validator builds the record from these and requires the line to be byte for byte the same: compact JSON, keys in the table's order (`json.dumps(record, separators=(",", ":"), ensure_ascii=False)`). So the index holds no claim about name, version, crates or requirements that the archive does not make.
 
 A record is at most 4 KiB, a file at most 1 MiB. Readers ignore unknown keys and record types, so `schema` 1 can grow; the validator refuses them. The latest `yank` or `unyank` of a version decides whether it is yanked.
 
 ### Example
 
-`packages/ht/http.json`. The hashes are those of the strings "http-0.1.0 example archive" and "http-0.1.1 example archive". User id 1000001 is invented. `requires` is shown as it will look after step 3 of the RFC for packages. `hosts.txt` has `github.com` and `release-assets.githubusercontent.com`.
+`packages/ht/http.json`. The hashes are those of the strings "http-0.1.0 example archive" and "http-0.1.1 example archive". User id 1000001, the commits and the repository ids are invented. `requires` is shown as it will look after step 3 of the RFC for packages. `hosts.txt` has `github.com` and `release-assets.githubusercontent.com`.
 
 ```
 {"t":"owners","github":[{"id":1000001,"login":"someone"}]}
-{"t":"version","vers":"0.1.0","url":"https://github.com/someone/http/releases/download/v0.1.0/http-0.1.0.zip","sha256":"53d60abdb42fd37a50a40c2d55ec8ca1a9e049bb4301035c13eafb6fa31753bb","size":48211,"crates":["http"],"requires":{"ascii":"0.2.0"},"description":"An HTTP/1.1 parser","license":"Apache-2.0"}
-{"t":"version","vers":"0.1.1","url":"https://github.com/someone/http/releases/download/v0.1.1/http-0.1.1.zip","sha256":"b2bc88467c1dc2631530efd32d636ecca9c60eb32e458be6627638e58e6e7d86","size":48390,"crates":["http"],"requires":{"ascii":"0.2.0"},"description":"An HTTP/1.1 parser","license":"Apache-2.0"}
+{"t":"version","vers":"0.1.0","from":"github.com/someone/http","commit":"1111111111111111111111111111111111111111","repository_id":2000001,"url":"https://github.com/someone/http/releases/download/v0.1.0/http-0.1.0.zip","sha256":"53d60abdb42fd37a50a40c2d55ec8ca1a9e049bb4301035c13eafb6fa31753bb","size":48211,"crates":["http"],"requires":{"ascii":{"version":"0.2.0","from":"github.com/someone/ascii"}},"description":"An HTTP/1.1 parser","license":"Apache-2.0"}
+{"t":"version","vers":"0.1.1","from":"github.com/someone/http","commit":"2222222222222222222222222222222222222222","repository_id":2000001,"url":"https://github.com/someone/http/releases/download/v0.1.1/http-0.1.1.zip","sha256":"b2bc88467c1dc2631530efd32d636ecca9c60eb32e458be6627638e58e6e7d86","size":48390,"crates":["http"],"requires":{"ascii":{"version":"0.2.0","from":"github.com/someone/ascii"}},"description":"An HTTP/1.1 parser","license":"Apache-2.0"}
 {"t":"yank","vers":"0.1.0","reason":"unsound contract of Request::parse, fixed in 0.1.1"}
 ```
 
@@ -145,14 +151,14 @@ A record is at most 4 KiB, a file at most 1 MiB. Readers ignore unknown keys and
 
 ```
 {"t":"owners","github":[{"id":1000001,"login":"someone"}]}
-{"t":"version","vers":"0.2.0","url":"https://github.com/someone/ascii/releases/download/v0.2.0/ascii-0.2.0.zip","sha256":"7a1f4a36887973c1b60d45013062733e5ecc44c3695ed37e1a500fb7b6dede26","size":9120,"crates":["ascii"],"requires":{},"description":"ASCII text helpers","license":"Apache-2.0"}
+{"t":"version","vers":"0.2.0","from":"github.com/someone/ascii","commit":"3333333333333333333333333333333333333333","repository_id":2000002,"url":"https://github.com/someone/ascii/releases/download/v0.2.0/ascii-0.2.0.zip","sha256":"7a1f4a36887973c1b60d45013062733e5ecc44c3695ed37e1a500fb7b6dede26","size":9120,"crates":["ascii"],"requires":{},"description":"ASCII text helpers","license":"Apache-2.0"}
 ```
 
 `add http` drops 0.1.0, chooses 0.1.1, fetches `packages/as/ascii.json` for `requires`, and takes the least version that meets every requirement ([minimal version selection](0000-packages.md#versions)), with no archive and no solver.
 
 ### Reading it
 
-A client asks only for the files it needs, sends `If-None-Match` with the ETag it kept, and gets `304` when nothing changed. This is crates.io's [sparse protocol](https://doc.rust-lang.org/cargo/reference/registry-index.html) ("Cargo caches the crate metadata files, and captures the ETag or Last-Modified HTTP header from the server for each entry"), adopted because with a Git index "clients must download the entire index" ([Rust blog](https://blog.rust-lang.org/2022/06/22/sparse-registry-testing/)). No client here clones. A record is about 300 bytes (the two version lines above are 304), so 500 versions are about 150 KB.
+A client asks only for the files it needs, sends `If-None-Match` with the ETag it kept, and gets `304` when nothing changed. This is crates.io's [sparse protocol](https://doc.rust-lang.org/cargo/reference/registry-index.html) ("Cargo caches the crate metadata files, and captures the ETag or Last-Modified HTTP header from the server for each entry"), adopted because with a Git index "clients must download the entire index" ([Rust blog](https://blog.rust-lang.org/2022/06/22/sparse-registry-testing/)). No client here clones. A record is about 460 bytes (the two version lines above are 459), so 500 versions are about 230 KB.
 
 Two sources are tried in order, from the client's settings:
 
@@ -165,7 +171,7 @@ The history is never squashed, unlike crates.io's (["to minimize the history Car
 
 ### How it joins what exists
 
-A program's `Rattle.json` entry takes one more key, `mirrors` (step 5, which waits until copies exist), since `crates.bzl` refuses unknown keys. Its `rctx.download` then gets `[url] + mirrors`. Bazel's [`download`](https://bazel.build/rules/lib/builtins/repository_ctx#download) takes a "List of mirror URLs referencing the same file", and with a `sha256` "the repository cache will first be checked for a file with the given hash". A mirror is untrusted: the hash decides.
+A program's `Rattle.json` entry takes two more keys, which `crates.bzl` refuses today: `from` (see the RFC for packages) and `mirrors` (step 5, which waits until copies exist). Its `rctx.download` then gets `[url] + mirrors`. Bazel's [`download`](https://bazel.build/rules/lib/builtins/repository_ctx#download) takes a "List of mirror URLs referencing the same file", and with a `sha256` "the repository cache will first be checked for a file with the given hash". A mirror is untrusted: the hash decides.
 
 The extension never reads the index. A deleted or hijacked index can stop `add` and `update`. It can't change a build.
 
@@ -195,7 +201,7 @@ The bot never runs, builds, imports or installs anything from a package or pull 
 |---|---|
 | V1 | **The change.** Exactly one file under `packages/` changed, at the path its name gives, and nothing else (so no workflow, no `config.json`). The old bytes are a prefix of the new. The added lines are one of: `owners` + `version` (new name); one `version`; one `yank` or `unyank`; one `owners`. Each line is JSON without duplicate keys, with exactly the keys above |
 | V2 | **The name**, if new. 3 to 64 characters; not in `reserved.txt`. Its *confusable key* (`-` read as `_`, a run of them as one and none at the end, `0` as `o`, `1` as `l`, `rn` as `m`) differs from every other name's. A name within edit distance one of another waits for a maintainer (`needs-human`). At most three new names per account in 24 hours, counting the account's open pull requests that have a lower number than this one (else many opened together would each be judged against the merged ones only; the oldest goes first). These rules are this RFC's own, not taken from a registry |
-| V3 | **The owner.** The author's numeric `user.id` is in the latest `owners` record of the base file; for a new name, the first `owners` record names the author alone. Ids, not logins: after a rename "your old username becomes available for anyone else to claim" ([docs](https://docs.github.com/en/account-and-profile/concepts/username-changes)). The `login` of an added owner is the one GitHub gave that account (section 1). Every `requires` of an added `version` exists at `main` and is not yanked (section 1) |
+| V3 | **The owner.** The author's numeric `user.id` is in the latest `owners` record of the base file; for a new name, the first `owners` record names the author alone. An added `version` keeps the `from` of the name (section 1). Ids, not logins: after a rename "your old username becomes available for anyone else to claim" ([docs](https://docs.github.com/en/account-and-profile/concepts/username-changes)). The `login` of an added owner is the one GitHub gave that account (section 1). Every `requires` of an added `version` exists at `main` with the `from` asked for and is not yanked (section 1) |
 | V4 | **The download**, for a pull request that passed V1 to V3, by the rules below. `url` is on a host of `hosts.txt`. The bytes have the record's length and SHA-256 |
 | V5 | **The zip**, parsed in memory, never extracted by the validator. At most 10,000 entries and 256 MiB uncompressed. Every name starts with `NAME-VERS/`, has no `..`, no leading `/`, no backslash, no duplicate (also after case folding), no symbolic link, and keeps to the rules on names below. Local headers agree with the central directory. (`crates.bzl` notes that "both readers write outside of it for a name with `..`".) |
 | V6 | **The manifest.** `NAME-VERS/Rattle.json`, parsed with depth and size limits and duplicate keys refused (a parser that keeps the last and one that keeps the first would see different files). The record equals the one made from it, in the fields named below |
@@ -214,7 +220,7 @@ The bot never runs, builds, imports or installs anything from a package or pull 
 
 **V5, names.** An archive is unpacked on every user's machine, so a name has to mean one thing on all of them. Each part of a name is at most 64 bytes, except the folder `NAME-VERS` itself, which is at most 94 (a name of 64 characters, a dash, and a version of three numbers of 9 digits each), the whole name at most 200 (a Windows path is 260, and the archive is unpacked below a long folder), and there are at most 16 folders below `NAME-VERS/`. No part is a device name of Windows (`con`, `prn`, `aux`, `nul`, `conin$`, `conout$`, `com0` to `com9`, `lpt0` to `lpt9`), in any case, with or without an extension, and with or without spaces before the dot (Windows ignores them); none has one of `<>:"|?*` (a colon makes a drive or a data stream) or begins with a space; none ends in a dot or a space. No part is named like a file for Bazel, in any case: `BUILD`, `BUILD.bazel`, `MODULE.bazel`, `REPO.bazel`, `WORKSPACE`, `WORKSPACE.bazel`, or a name that ends in `.bzl`. `crates.bzl` refuses these in a crate's folders and ignores them elsewhere; the index refuses them everywhere, so that an archive reads the same in every tool, and V7 has nothing to find there. The archive of `rattle/tests/packages` passes.
 
-**V6, what must be equal.** The record equals what the builder makes from the manifest in `crates` (the manifest's sorted names), `requires` and `rattle`; the manifest's `name` and `version` are the package's own. `url`, `sha256` and `size` are what V4 saw. `license`, `description` and `repository` are the author's words and are in no manifest. What the manifest says about a crate (`axioms`, `unproved`, `deps`) is not in the record: the website reads it from the archive, as "declared".
+**V6, what must be equal.** The record equals what the builder makes from the manifest in `crates` (the manifest's sorted names), `requires` and `rattle`; the manifest's `name` and `version` are the package's own. `url`, `sha256` and `size` are what V4 saw. `from`, `commit`, `folder` and `repository_id` are checked as section 1 says. `license`, `description` and `repository` are the author's words and are in no manifest. What the manifest says about a crate (`axioms`, `unproved`, `deps`) is not in the record: the website reads it from the archive, as "declared".
 
 **Owner changes.** An `owners` record must be added by a current owner. It may add accounts only if each added account approves the pull request. It may remove only the author. Removing anyone else, or leaving no owner, waits for a maintainer, who may also take back an abandoned or squatted name. Model: [RFC 3463](https://rust-lang.github.io/rfcs/3463-crates-io-policy-update.html) ("If the current owner agrees, they can add you as an owner").
 
@@ -240,7 +246,7 @@ A static site built by one script from the index, in a Cloudflare Pages project 
 
 The index files are served below the site, at `/index/`, so that no file of the site can have the path of a file of the index and the address that a client reads does not change. The site is at the root of its own domain; on the GitHub Pages address of the interim it would be under `/crates-index/`, where a link that starts with `/` points elsewhere, so nothing but the index files is promised there.
 
-Pages: `/` (search, newest), `/p/NAME/` (versions, yanks, owners, license, repository, dependents, readme, "what it declares"), `/search.json` (name, description and latest version of each package, searched in the browser), `/404.html` and `/index/…`. Cloudflare: "You can define a custom page to be displayed when Pages cannot find a requested file by creating a `404.html` file", and "A top-level `404.html` disables the fallback" to the root `index.html` ([serving Pages](https://developers.cloudflare.com/pages/configuration/serving-pages/)).
+Pages: `/` (search, newest), `/p/NAME/` (versions, yanks, owners, license, repository, dependents, readme, "what it declares"), `/search.json` (name, `from`, description and latest version of each package, searched in the browser), `/404.html` and `/index/…`. Cloudflare: "You can define a custom page to be displayed when Pages cannot find a requested file by creating a `404.html` file", and "A top-level `404.html` disables the fallback" to the root `index.html` ([serving Pages](https://developers.cloudflare.com/pages/configuration/serving-pages/)).
 
 [Pages' limits](https://developers.cloudflare.com/pages/platform/limits/): "Cloudflare Pages sites can contain up to 20,000 files on the Free plan" and 100,000 on paid plans; "The maximum file size for a single Cloudflare Pages site asset is 25 MiB"; "Builds time out after 20 minutes"; 500 builds a month on Free, one at a time; "A `_headers` file can have a maximum of 100 header rules" of at most 2,000 characters a line. At two files a package the file limit is about 10,000 packages, and each merge is one build, so 500 merges a month on Free. The build runs in [Ubuntu 22.04 with Python 3.13.3 by default](https://developers.cloudflare.com/pages/configuration/build-image/) (build system version 3; `PYTHON_VERSION` or `.python-version` changes it); the page lists no git version. Readmes are rendered with no raw HTML, under the `Content-Security-Policy` that the builder writes into `_headers` ("a plain text file called `_headers` ... in the static asset directory of your project": [headers](https://developers.cloudflare.com/pages/configuration/headers/)). A Git-connected build counts against the 500 builds a month.
 
@@ -306,14 +312,15 @@ Each step is one pull request (or a few), has its own tests, and is useful alone
 7. **`cargo rattle publish`, `yank`, `unyank`, `owners`.** *Done when:* a package goes from a folder to a merged record with no hand edit.
 8. **The website at the "declared" level.** *Done when:* `crates.openrattle.org/p/http/` shows versions, readme and declared parts, with the sentence on what the mark means.
 9. **The "checked" level** and, if question 7 says so, a transparency log: each its own RFC.
+10. **`from`, `commit`, `folder` and `repository_id` in records:** the validator, its vectors, `cargo rattle` and the website. *Done when:* the example above passes, and a version whose files differ from its commit is refused. It comes before step 3 of the RFC for packages.
 
 # Soundness and the trusted base
 
-**What becomes trusted.** In a build, one change, when step 5 lands: `crates.bzl` (trusted, `/rattle/bazel/`) gains `mirrors`, extra URLs tried in order. The SHA-256 check is the same line that decides. The index, validator, bot, copies (if any) and website are **not** in the trusted base. If all of them lied, a build would still prove every crate from its own source and refuse bytes that don't match the lock. A hijacked index can lead `add` and `update` to a hash of the attacker's choice, but can't change a lock that exists. The website can show a wrong "checked", which is why the levels are kept apart and "checked" names who checked.
+**What becomes trusted.** In a build, two changes to `crates.bzl` (trusted, `/rattle/bazel/`): `from`, which it only compares (step 3 of the RFC for packages), and `mirrors`, extra URLs tried in order, when step 5 lands. The SHA-256 check is the same line that decides. The index, validator, bot, copies (if any) and website are **not** in the trusted base. If all of them lied, a build would still prove every crate from its own source and refuse bytes that don't match the lock. A hijacked index can lead `add` and `update` to a hash of the attacker's choice, but can't change a lock that exists. The website can show a wrong "checked", which is why the levels are kept apart and "checked" names who checked.
 
 **Why no false proof passes.** As in the RFC for packages, a package's crate goes through `rattle_library` with its source in your build and AnTT checks it. This RFC adds no other source of a verdict, and no mark from the website enters a build.
 
-**Trusted paths touched.** The validator is under `.github/` and decides what merges into the index, so its PR carries a `## Soundness` section. So does the `mirrors` PR, which also adds a paragraph to `rattle/docs/THREAT_MODEL.md`: the index and website are outside the trusted base, and what a lock fixes.
+**Trusted paths touched.** The validator is under `.github/` and decides what merges into the index, so its PR carries a `## Soundness` section. So do the PR for `from` in `crates.bzl` and the `mirrors` PR, which also adds a paragraph to `rattle/docs/THREAT_MODEL.md`: the index and website are outside the trusted base, and what a lock fixes.
 
 # Drawbacks
 
@@ -359,6 +366,17 @@ For the maintainers, each with the default this RFC proposes.
 
 8. **Which hosts may a download ask?** Default: `hosts.txt` with `github.com` and `release-assets.githubusercontent.com`, grown by pull request (section 1). Without it, any public host on port 443 would do, and anyone who can open a pull request could make GitHub's runner ask it.
 9. **A second download before merging?** Default: yes, job `recheck` on another runner; it costs one more download per merge. Else the merge job would trust `validate` alone.
+10. **Two projects with one short name in one index?** Open: until this is settled, the second one uses another name. Listing new packages by their address is a possible later step.
+
+    Also open:
+    - What an index does after a rename, since an archive's `from` never changes, and when a new version's `repository_id` differs from the one before.
+    - How another index lists a package whose address is under the first index's domain, since there is no commit to check.
+    - How a record says that somebody other than the project's owner listed it. That field gets its own pull request.
+    - How the validator fetches a commit, under the rules for downloads (V4).
+    - Where `from` comes from for a package added by `path` or a bare URL.
+    - What a program's own `Rattle.json` writes in `requires`.
+    - A record is at most 4 KiB, and 32 entries of `requires` with the longest names and addresses are about 9 KiB. Either the limit grows or a version has fewer entries.
+    - What a Bazel build does with an archive that has the short form. `crates.bzl` refuses it today, and `cargo rattle` builds it.
 
 # Revisions
 
@@ -366,3 +384,4 @@ For the maintainers, each with the default this RFC proposes.
 - 2026-12-20: the maintainer's answers to questions 1 to 3 on #405 are recorded. The index repository exists; the site is at `crates.openrattle.org` on Cloudflare Pages, built from the repository by `build.sh`, static files only, with the index files at `/index/` (GitHub Pages serves `main` as it is until Cloudflare is connected); there are no copies for now, so `config.json` has no `archives` key, section 3 has no R2, and step 5 waits. Step 4 names what the read-only bot checks, V1 to V3, and what a maintainer still does by hand, V4 to V7.
 - 2026-12-20: rules that the first reviews found missing, for the code that is not written yet and as checks for what is. Downloads: `https` on port 443 from `hosts.txt` only, public addresses by an allow rule, the checked address is the connected one, one time limit, a size limit, nothing before V1 to V3 pass, ten per account a day. V5: what a name may be, and the names of build files. V6: which fields must be equal. `requires` must exist at `main`. Job `recheck` before `merge`. A client takes the hash from the record only. Approvals for the exact head commit, the cap on new names counts open pull requests, who sets `hold`, the pin checked to be on `main`, `login` from GitHub and never linked, one spelling for a URL, and the characters of text. Questions 8 and 9.
 - 2026-12-21: the site's address follows Rust's names: `crates.openrattle.org`, after `crates.io`, with `reserved.txt` holding `cargo`.
+- 2026-12-27: `from` in `requires` and in records, one address for each name in an index, `commit`, `folder` and `repository_id` in records, and `add` by address (#706). The code and its vectors still have the old form.

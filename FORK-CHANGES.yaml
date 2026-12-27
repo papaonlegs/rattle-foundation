@@ -781,9 +781,11 @@ files:
   - {"path": "rattle/docs/THREAT_MODEL_DETAILS.md", "change": "edited", "why": "Take out the front-end bug about `Default` for tuples of 13 or more fields, which is fixed"}
   - {"path": "rattle/tests/dialect/README.md", "change": "edited", "why": "A tuple of 13 or more fields no longer has `Default`; the other traits stay in the gotcha"}
   - {"path": "rattle/tests/dialect/README.md", "change": "edited", "why": "Link the gotcha about two routes to an impl to its new test (#22)"}
+  - {"path": "rattle/tests/dialect/README.md", "change": "edited", "why": "Link the gotcha about a generic call in an operand to its new test (#22)"}
   - {"path": "rattle/tests/dialect/README.md", "change": "edited", "why": "Link the gotcha about a `where` clause that hides an impl to its new test (#22)"}
   - {"path": "rattle/tests/dialect/README.md", "change": "edited", "why": "Link the gotcha about an impl that compares two types to its new test (#22)"}
   - {"path": "rattle/tests/dialect/README.md", "change": "edited", "why": "Link the sentence about `==` and a bound to its new test (#22)"}
+  - {"path": "rattle/tests/dialect/README.md", "change": "edited", "why": "Link the gotcha about an operand whose type only later code shows to its new test (#22)"}
   - {"path": "rattle/docs/THREAT_MODEL_DETAILS.md", "change": "edited", "why": "Take out the front-end bug about `needs_drop` of a `?Sized` parameter, which the checker refuses at any depth (test added)"}
   - {"path": "rattle/compiler/resolve/src/resolver.rt", "change": "edited", "why": "Refuse a `DerefMove` impl outside the library for any self type, so also for a `&dyn` of the crate's own trait"}
   - {"path": "rattle/compiler/resolve/src/resolver/stages.rt", "change": "edited", "why": "Add `implements_lang`, the lang item of an impl's trait whatever its self type is"}

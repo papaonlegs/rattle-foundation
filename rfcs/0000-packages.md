@@ -29,6 +29,7 @@ A program that wants the crate `http` lists it in `Rattle.json`, beside its `MOD
   "packages": {
     "http": {
       "version": "0.1.0",
+      "from": "github.com/someone/http",
       "url": "https://github.com/someone/http/releases/download/v0.1.0/http-0.1.0.zip",
       "sha256": "9f2c…"
     }
@@ -64,7 +65,7 @@ While you work on both at once, give a folder in place of the URL: `"http": {"ve
   "name": "http",
   "version": "0.1.0",
   "rattle": "07649c6b7bb76336333f2376bc4f053b8fa17aec",
-  "requires": {"ascii": "0.2.0"},
+  "requires": {"ascii": {"version": "0.2.0", "from": "github.com/someone/ascii"}},
   "crates": {
     "http": {"path": "http", "deps": ["std", "ascii"]},
     "http_testing": {"path": "testing", "deps": ["std", "http"]}
@@ -106,6 +107,23 @@ So `Rattle.json` is the lock file as well. A new release by someone else can't c
 
 The least set of versions that meets every `requires` is unique, as in Go's [minimal version selection](https://go.dev/ref/mod#minimal-version-selection). So the later command can fill in `packages` without a solver.
 
+## Which project a `requires` means
+
+An archive is never changed, so what it says about its dependencies names the project, not only a word. Every entry of a package's `requires` does so (what a program writes in its own is [still open](0000-package-index.md#unresolved-questions)):
+
+```json
+"requires": {"hex": {"version": "0.1.0", "from": "github.com/rattlery/seeds/hex"}}
+```
+
+The left side is the name in the code, today the package's name. `from` is the project's address. `crates.bzl` goes on refusing `requires` until what a name in it means is settled.
+
+- **An address** is a host name, then a path, in lowercase, with no `https://`, port or version. On a code host the path is the owner, the repository and, if the package is not at its top, the folders to it. Any host will do. An address has one spelling, since the build and the index compare it: the path has only lowercase letters, digits, `-._~` and `/`, so no `%`, with no empty, `.` or `..` part, no part that ends in `.git` and no `/` at the end. An address is at most 200 characters. So a folder whose name has a space, a `+` or a non-ASCII letter has no address on a code host, and it has to be renamed before a new version can be listed from there.
+- **Who vouches.** The repository does, unless the address is under an index's own domain, such as `example.org/sse_events` for an author with no account elsewhere. Then that index does, and it shows which of the two it is.
+- **The check.** The `packages` entry of a required package has a `from` too, and it has to be the same, or the build stops. A build only compares the two: that the archive really comes from there is [the index's check](0000-package-index.md#package-file).
+- **One name, two projects.** If two `requires` use one name with different `from`, the build stops, since a program has one entry per name. The message names both packages and both addresses, because the user can't fix either of them.
+
+A different `sha256` doesn't mean a different project.
+
 ## Names
 
 A crate is known by its name alone, so two crates in one program can't share one ([`rules.bzl`](../rattle/bazel/rules.bzl) has a TODO on it). With packages this would hurt soon. Until crates have ids, a package's name has no underscore, and its crates are named after it: `http`, or `http_` and more. So the part before the first underscore says whose crate it is, and two packages with different names don't clash. A package can't take the name of a crate in our `library/`. A clash with a crate of your own program is an error, as it is today.
@@ -120,7 +138,7 @@ Each is one PR, or a few:
 
 1. `bazel/crates.bzl` with `path` alone: the allow-list, the written build file, and the rule on names. Tests for each refusal, and a program that uses a package, next to `tests/outside`. `bazel build --nobuild` is enough for most of them.
 2. `url` and `sha256`.
-3. The check of `requires`.
+3. The check of `requires`, with its `from`, once what a name in it means is settled.
 4. `review`. A build already writes each crate's contracts to a file for the crates above it, but for the compiler to read. This needs a form for people.
 5. The index, and the command `cargo rattle`: `cargo rattle add http` fills in `packages`, `cargo rattle update` takes newer versions, and `cargo rattle review` is step 4 under a shorter name.
 
@@ -173,6 +191,7 @@ To settle here:
 Can wait:
 
 - Files that aren't code, such as test data.
+- Two projects with one short name in one index: see [question 10 of the RFC for the index](0000-package-index.md#unresolved-questions).
 - Signatures, and who may publish under a name.
 - Sharing checked proofs, and whom to trust for them.
 
@@ -182,3 +201,4 @@ Can wait:
 - 2026-12-19: the name Buzztail.
 - 2026-12-21: names that follow Rust: `cargo rattle` (the program `cargo-rattle`), `Rattle.json`, `crates.bzl`, and the name of the package index.
 - 2026-12-19: step 2 takes a `.zip` with one folder, as above.
+- 2026-12-27: each `requires` says which project it means, with `from` (#706). The code still has the old form.
