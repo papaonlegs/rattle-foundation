@@ -781,6 +781,7 @@ files:
   - {"path": "rattle/docs/THREAT_MODEL_DETAILS.md", "change": "edited", "why": "Take out the front-end bug about `Default` for tuples of 13 or more fields, which is fixed"}
   - {"path": "rattle/tests/dialect/README.md", "change": "edited", "why": "A tuple of 13 or more fields no longer has `Default`; the other traits stay in the gotcha"}
   - {"path": "rattle/tests/dialect/README.md", "change": "edited", "why": "Link the gotcha about two routes to an impl to its new test (#22)"}
+  - {"path": "rattle/tests/dialect/README.md", "change": "edited", "why": "Link the gotcha about a generic call in an operand to its new test (#22)"}
   - {"path": "rattle/tests/dialect/README.md", "change": "edited", "why": "Link the gotcha about a `where` clause that hides an impl to its new test (#22)"}
   - {"path": "rattle/tests/dialect/README.md", "change": "edited", "why": "Link the gotcha about an impl that compares two types to its new test (#22)"}
   - {"path": "rattle/tests/dialect/README.md", "change": "edited", "why": "Link the sentence about `==` and a bound to its new test (#22)"}
@@ -934,7 +935,7 @@ files:
   - {"path": "rattle/tests/errors/impl_trait/several.stderr", "change": "edited", "why": "A borrow error is printed with its code, as `error[CODE]` (#1151)"}
   - {"path": "rattle/tests/errors/impl_trait/supertraits.stderr", "change": "edited", "why": "A borrow error is printed with its code, as `error[CODE]` (#1151)"}
   - {"path": "rattle/tests/errors/indices.stderr", "change": "edited", "why": "A borrow error is printed with its code, as `error[CODE]` (#1151)"}
-  - {"path": "rattle/tests/errors/iteration.stderr", "change": "edited", "why": "A borrow error is printed with its code, as `error[CODE]` (#1151)"}
+  - {"path": "rattle/tests/errors/iteration.stderr", "change": "edited", "why": "A borrow error or a refutable pattern is printed with its code, as `error[CODE]` (#1151, #25)"}
   - {"path": "rattle/tests/errors/lifetimes/copy_under_binder.stderr", "change": "edited", "why": "A borrow error is printed with its code, as `error[CODE]` (#1151)"}
   - {"path": "rattle/tests/errors/lifetimes/downcasts.stderr", "change": "edited", "why": "A borrow error is printed with its code, as `error[CODE]` (#1151)"}
   - {"path": "rattle/tests/errors/lifetimes/dyn_supertrait.stderr", "change": "edited", "why": "A borrow error is printed with its code, as `error[CODE]` (#1151)"}
@@ -966,8 +967,8 @@ files:
   - {"path": "rattle/tests/errors/objects/counted.stderr", "change": "edited", "why": "A borrow error is printed with its code, as `error[CODE]` (#1151)"}
   - {"path": "rattle/tests/errors/objects/pinned_upcasts.stderr", "change": "edited", "why": "A borrow error is printed with its code, as `error[CODE]` (#1151)"}
   - {"path": "rattle/tests/errors/operations/guards.stderr", "change": "edited", "why": "A borrow error is printed with its code, as `error[CODE]` (#1151)"}
-  - {"path": "rattle/tests/errors/patterns.stderr", "change": "edited", "why": "A borrow error or a `match` that lacks an arm is printed with its code, as `error[CODE]` (#1151)"}
-  - {"path": "rattle/compiler/elaborate/tests/errors/exhaustive.stderr", "change": "edited", "why": "A `match` that lacks an arm is printed with its code, as `error[CODE]` (#25)"}
+  - {"path": "rattle/tests/errors/patterns.stderr", "change": "edited", "why": "A borrow error, a `match` that lacks an arm or a refutable pattern is printed with its code, as `error[CODE]` (#1151, #25)"}
+  - {"path": "rattle/compiler/elaborate/tests/errors/exhaustive.stderr", "change": "edited", "why": "A `match` that lacks an arm or a refutable pattern is printed with its code, as `error[CODE]` (#25)"}
   - {"path": "rattle/tests/dialect/conditions/gauges/misuses.stderr", "change": "edited", "why": "A `match` that lacks an arm is printed with its code, as `error[CODE]` (#25)"}
   - {"path": "rattle/tests/errors/bindings/left_out.stderr", "change": "edited", "why": "A `match` that lacks an arm is printed with its code, as `error[CODE]` (#25)"}
   - {"path": "rattle/tests/errors/thread_locals/bodies.stderr", "change": "edited", "why": "A borrow error is printed with its code, as `error[CODE]` (#1151)"}
@@ -989,7 +990,7 @@ files:
   - {"path": "rattle/tests/library/vec/read_at_drop.stderr", "change": "edited", "why": "A borrow error is printed with its code, as `error[CODE]` (#1151)"}
   - {"path": "rattle/tests/programs/linear/lent.stderr", "change": "edited", "why": "A borrow error is printed with its code, as `error[CODE]` (#1151)"}
   - {"path": "rattle/compiler/borrowck/src/error.rt", "change": "edited", "why": "`Error::code` names each kind of error for `--explain` (#1151)"}
-  - {"path": "rattle/compiler/driver/src/error.rt", "change": "edited", "why": "`Error::code` gives the code of a borrow error, a lost value, a chained comparison, or a `match` that lacks an arm (#1151, #25)"}
+  - {"path": "rattle/compiler/driver/src/error.rt", "change": "edited", "why": "`Error::code` gives the code of a borrow error, a lost value, a chained comparison, a `match` that lacks an arm or a refutable pattern (#1151, #25)"}
   - {"path": "rattle/compiler/cli/src/render.rt", "change": "edited", "why": "An error that has a code is printed as `error[CODE]` (#1151)"}
   - {"path": "rattle/compiler/cli/src/render.rt", "change": "edited", "why": "`excerpt` is public, for the `lint` step (#878)"}
   - {"path": "rattle/compiler/cli/rattle/specs/Allows.antt", "change": "edited", "why": "What `lint::run` may do (#878)"}

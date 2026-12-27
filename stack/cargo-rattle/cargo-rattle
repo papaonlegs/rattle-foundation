@@ -662,7 +662,8 @@ def add_from_index(args):
     print("  sha256: %s" % entry["sha256"])
     if requires:
         print("  note: it requires %s; `cargo rattle update` adds what is missing"
-              % visible(", ".join("%s %s" % kv for kv in sorted(requires.items()))))
+              % visible(", ".join("%s %s" % (k, _require_parts(v)[0])
+                                  for k, v in sorted(requires.items()))))
     print("  wrote the entry into %s; nothing was downloaded, and `cargo rattle vendor` or "
           "the build checks the archive against this sha256" % PROGRAM_MANIFEST)
 
@@ -1004,10 +1005,10 @@ def _package_info(manifest, where):
         die("%s needs a name and a version, both text" % where)
     crates = manifest.get("crates", {})
     requires = manifest.get("requires")
-    if requires is not None and (
-            type(requires) is not dict
-            or any(type(v) is not str for v in requires.values())):
-        die("`requires` of %s has to be an object of version texts" % where)
+    if requires is not None:
+        problem = _requires_manifest_problem(requires, where)
+        if problem:
+            die(problem)
     return {"name": name, "version": version,
             "crates": sorted(crates) if type(crates) is dict else [],
             "rattle": manifest.get("rattle"), "requires": requires}
@@ -1088,11 +1089,22 @@ def _edges(requires, resolved):
     """The dependencies that `requires` names, as a sorted list."""
     edges = []
     for dep in sorted(requires):
+        req_vers, req_from = _require_parts(requires[dep])
         have = resolved.get(dep)
-        edges.append({"name": dep, "req": requires[dep], "found": have is not None,
-                      "compatible": version_satisfies(have["version"], requires[dep])
-                      if have is not None else False})
+        edge = {"name": dep, "req": req_vers, "found": have is not None,
+                "compatible": version_satisfies(have["version"], req_vers)
+                if have is not None else False}
+        if req_from is not None:
+            edge["from"] = req_from
+        edges.append(edge)
     return edges
+
+
+def _edge_req(edge):
+    """The requirement carried by an edge: `{"version", "from"}` when addressed, else version."""
+    if "from" in edge:
+        return {"version": edge["req"], "from": edge["from"]}
+    return edge["req"]
 
 
 # ---------------------------------------------------------------------------
@@ -1450,9 +1462,9 @@ def _nodes(loaded, problems):
         if manifest is not None:
             crates = sorted(manifest["crates"]) if type(manifest.get("crates")) is dict else []
             requires = manifest.get("requires") or {}
-            if type(requires) is not dict or any(type(v) is not str for v in requires.values()):
-                problems.append({"package": name, "message": "`requires` is not an object "
-                                 "of version texts"})
+            problem = _requires_manifest_problem(requires, name)
+            if problem:
+                problems.append({"package": name, "message": problem})
                 requires = {}
             deps = _edges(requires, loaded)
         info.update(crates=crates, dependencies=deps)
@@ -1468,9 +1480,10 @@ def _direct_edges(data, package, names, loaded, where):
     if requires is None:
         return [{"name": n, "req": None, "found": True, "compatible": None}
                 for n in sorted(names)]
-    if type(requires) is dict and all(type(v) is str for v in requires.values()):
+    problem = _requires_manifest_problem(requires, where)
+    if problem is None:
         return _edges(requires, loaded)
-    die("`requires` of %s has to be an object of version texts" % where)
+    die(problem)
 
 
 def read_graph(folder, archives=None):
@@ -1638,8 +1651,17 @@ def _lock_problems(lock):
     holders = [("the program", lock["requires"])] if not lock.get("members") else []
     holders += [("the member %s" % q(m["path"]), m["requires"]) for m in lock.get("members", [])]
     holders += [(p["name"], p["requires"]) for p in lock["packages"]]
+    wanted_from = {}
     for holder, requires in holders:
-        for dep, want in sorted(requires.items()):
+        for dep, raw_want in sorted(requires.items()):
+            want, want_from = _require_parts(raw_want)
+            if want_from is not None:
+                prev = wanted_from.get(dep)
+                if prev is not None and prev[1] != want_from:
+                    problems.append("%s requires %s from %s, while %s requires %s from %s"
+                                    % (prev[0], dep, q(prev[1]), holder, dep, q(want_from)))
+                else:
+                    wanted_from[dep] = (holder, want_from)
             if dep not in versions:
                 other = by_crate.get(crate_name_for(dep))
                 problems.append("%s requires %s %s, and `packages` has no %s%s"
@@ -1661,7 +1683,7 @@ def _lock_from_graph(graph, known, comparing):
     for node in graph["packages"]:
         requires = None
         if node["dependencies"] is not None:
-            requires = {e["name"]: e["req"] for e in node["dependencies"]}
+            requires = {e["name"]: _edge_req(e) for e in node["dependencies"]}
         else:
             old = (known or {}).get(node["name"])
             # The sha256 fixes the archive, so what it requires is fixed with it.
@@ -1673,14 +1695,14 @@ def _lock_from_graph(graph, known, comparing):
                 unknown.append(node["name"])
         packages.append({"name": node["name"], "version": node["version"],
                          "source": node["source"], "requires": requires})
-    wanted = {e["name"]: e["req"] for e in graph["root"]["dependencies"]
+    wanted = {e["name"]: _edge_req(e) for e in graph["root"]["dependencies"]
               if e["req"] is not None}
     lock = {"format_version": LOCK_FORMAT_VERSION, "requires": wanted}
     if "workspace" in graph:
         # One lock for the workspace: what each member requires, since there is no program.
         lock["requires"] = {}
         lock["members"] = [
-            {"path": m["path"], "requires": {e["name"]: e["req"] for e in m["dependencies"]
+            {"path": m["path"], "requires": {e["name"]: _edge_req(e) for e in m["dependencies"]
                                              if e["req"] is not None}}
             for m in sorted(graph["workspace"]["members"], key=lambda m: m["path"])]
     lock["packages"] = packages
@@ -2105,6 +2127,7 @@ MOST_FILE = 1 << 20  # bytes of a package file
 LEAST_ARCHIVE = 22  # the smallest zip there is
 MOST_TEXT = 280  # characters of a description or a yank reason
 MOST_URL = 1024  # characters of a url or repository
+MOST_ADDRESS = 200  # characters of an address (host + path, RFC 0000-packages.md)
 MOST_LICENSE = 128
 MOST_REQUIRES = 32
 MOST_DIGITS = 18
@@ -2305,6 +2328,102 @@ def _url(value, field):
     return text
 
 
+_ADDRESS_SEGMENT = re.compile(r"[a-z0-9._~-]+")
+
+
+def address_problem(text):
+    """Why this is not a valid address (host + path, lowercase, rfcs/0000-packages.md), or None."""
+    if not text:
+        return "is empty"
+    if len(text) > MOST_ADDRESS:
+        return "is longer than %d characters" % MOST_ADDRESS
+    if "://" in text or text.startswith("http:") or text.startswith("https:"):
+        return "cannot include a protocol like `https://`"
+    if "/" not in text:
+        return "has to be a lowercase host name followed by `/` and a path"
+    host, path = text.split("/", 1)
+    if ":" in host:
+        return "cannot include a port in its host"
+    if not re.fullmatch(r"[a-z0-9.-]+", host):
+        return "has a host with characters that are not lowercase letters, digits, `.` or `-`"
+    labels = host.split(".")
+    if (len(labels) < 2 or len(host) > 253 or any(
+            not it or len(it) > 63 or it[0] == "-" or it[-1] == "-" for it in labels)):
+        return "has a host that is not a domain name with a dot in it"
+    if not labels[-1][0].isalpha():
+        return "has a host that looks like an IP address"
+    if path.endswith("/"):
+        return "has a path that ends in `/`"
+    parts = path.split("/")
+    for part in parts:
+        if not part or part in (".", ".."):
+            return "has a path with an empty, `.` or `..` part"
+        if not _ADDRESS_SEGMENT.fullmatch(part):
+            return ("has a path with characters that are not lowercase letters, "
+                    "digits, `-._~` or `/`")
+        if part.endswith(".git"):
+            return "has a path part that ends in `.git`"
+    return None
+
+
+def _address(value, field):
+    text = _string(value, field)
+    problem = address_problem(text)
+    if problem:
+        raise Refusal("address-form", "`%s` %s: %s" % (field, problem, q(text)))
+    return text
+
+
+def _require_parts(want):
+    """(version, from_or_None) of a validated `requires` entry."""
+    if type(want) is str:
+        return want, None
+    return want["version"], want.get("from")
+
+
+def _require_entry_problem(dep, want, *, require_vers_form=False, require_key_order=False):
+    """Why one `requires` value is invalid (RFC #723), or None."""
+    if type(want) is str:
+        if require_vers_form and not _VERS.fullmatch(want):
+            return ("`requires` asks for %s of %s, and has to ask for a version like \"0.1.0\""
+                    % (q(want), q(dep)))
+        return None
+    if type(want) is dict:
+        keys = list(want)
+        if set(keys) != {"version", "from"}:
+            return ("a `requires` entry for %s has to be a version string or an object "
+                    "with `version` and `from`" % q(dep))
+        if require_key_order and keys != ["version", "from"]:
+            return ("a `requires` entry for %s has to put `version` before `from`" % q(dep))
+        vers, addr = want["version"], want["from"]
+        if type(vers) is not str:
+            return "a `requires` entry for %s has a `version` that is not text" % q(dep)
+        if require_vers_form and not _VERS.fullmatch(vers):
+            return ("`requires` asks for %s of %s, and has to ask for a version like \"0.1.0\""
+                    % (q(vers), q(dep)))
+        if type(addr) is not str:
+            return "a `requires` entry for %s has a `from` that is not text" % q(dep)
+        prob = address_problem(addr)
+        if prob:
+            return "a `requires` entry for %s has a `from` that %s: %s" % (q(dep), prob, q(addr))
+        return None
+    return ("a `requires` entry for %s has to be a version string or an object with "
+            "`version` and `from`" % q(dep))
+
+
+def _requires_manifest_problem(requires, where):
+    """Why a manifest's `requires` is invalid, or None."""
+    if type(requires) is not dict:
+        return "`requires` of %s has to be an object" % where
+    for dep, want in requires.items():
+        if type(dep) is not str:
+            return "`requires` of %s has a non-text package name" % where
+        prob = _require_entry_problem(dep, want)
+        if prob:
+            return "%s (in %s)" % (prob, where)
+    return None
+
+
 def spdx_ok(text):
     """Whether `text` has the form of an SPDX license expression: ids, `+`, `WITH`,
     `AND`, `OR`, brackets, single spaces. Whether an id is on the SPDX list is not
@@ -2389,6 +2508,8 @@ def _crate_ok(crate, name):
 def check_version_record(record, name):
     """The fields of a `version` record, by the rules of the validator."""
     _vers(record["vers"], "vers")
+    if "from" in record:
+        _address(record["from"], "from")
     _url(record["url"], "url")
     sha = _string(record["sha256"], "sha256")
     if not _SHA256.fullmatch(sha):
@@ -2418,7 +2539,7 @@ def check_version_record(record, name):
         raise Refusal("requires-form", "`requires` names %d packages, and the most is %d"
                       % (len(requires), MOST_REQUIRES))
     seen_req = {}
-    for key, version in requires.items():
+    for key, want in requires.items():
         if not _INDEX_NAME.fullmatch(key) or len(key) > LONGEST_NAME or crate_name_for(key) == prefix:
             raise Refusal("requires-form", "`requires` has the name %s, and has to name "
                           "other packages" % q(key))
@@ -2427,9 +2548,10 @@ def check_version_record(record, name):
             raise Refusal("requires-form", "`requires` names both %s and %s, which share "
                           "the crate name %s" % (q(seen_req[ckey]), q(key), q(ckey)))
         seen_req[ckey] = key
-        if type(version) is not str or not _VERS.fullmatch(version):
-            raise Refusal("requires-form", "`requires` asks for %s of %s, and has to ask "
-                          "for a version like \"0.1.0\"" % (q(version), q(key)))
+        # RFC #723: entry is either a version string (legacy) or {"version", "from"}.
+        prob = _require_entry_problem(key, want, require_vers_form=True, require_key_order=True)
+        if prob:
+            raise Refusal("requires-form", prob)
     if list(requires) != sorted(requires):
         raise Refusal("requires-form", "`requires` has to be sorted by name")
     if "rattle" in record:
@@ -2937,6 +3059,7 @@ class PackageFile:
         self.owners = []
         self.versions = {}
         self.yanked = set()
+        self.address = None
         if not data.endswith(b"\n"):
             raise Refusal("index-invalid", "%s does not end in a newline" % package_path(name))
         for number, raw in enumerate(data.split(b"\n")[:-1], 1):
@@ -2956,6 +3079,21 @@ class PackageFile:
                     raise Refusal("index-invalid", "%s of the index has `github` that is not a list of owners, "
                                   "each with a numeric `id`" % where)
             elif kind == "version":
+                if "from" in record:
+                    addr = record["from"]
+                    if type(addr) is not str or address_problem(addr):
+                        raise Refusal("index-invalid", "%s of the index has a `from` that "
+                                      "is not a valid package address" % where)
+                    if self.address is not None and self.address != addr:
+                        raise Refusal("index-invalid", "%s of the index changes `from` of %s "
+                                      "from %s to %s (one name in an index belongs to one "
+                                      "address)" % (where, name, q(self.address), q(addr)))
+                    self.address = addr
+                elif self.address is not None:
+                    raise Refusal("index-invalid", "%s of the index omits `from` for %s after "
+                                  "an earlier version set `from` to %s (once a name has a `from`, "
+                                  "every later version keeps the same address)"
+                                  % (where, name, q(self.address)))
                 self.versions[record.get("vers")] = record
             elif kind == "yank":
                 self.yanked.add(record.get("vers"))
@@ -3311,13 +3449,21 @@ def plan_publish(index, archive, manifest, *, url, license, description, reposit
         _must_own(package, name, who, notes, checked)
         checked.append("%s %s is not in the index yet" % (name, vers))
     for dep, want in record["requires"].items():
+        req_vers, req_from = _require_parts(want)
         other = read_package(index, dep)
-        if other is None or want not in other.versions:
+        if other is None or req_vers not in other.versions:
             raise Refusal("requires-unknown", "`requires` asks for %s of %s, which the "
-                          "index does not have" % (q(want), q(dep)))
-        if want in other.yanked:
+                          "index does not have" % (q(req_vers), q(dep)))
+        if req_vers in other.yanked:
             raise Refusal("requires-yanked", "`requires` asks for %s of %s, which is yanked"
-                          % (q(want), q(dep)))
+                          % (q(req_vers), q(dep)))
+        if req_from is not None:
+            dep_from = other.versions[req_vers].get("from")
+            if dep_from != req_from:
+                raise Refusal("requires-from", "`requires` asks for %s from %s, while the "
+                              "index lists %s under %s"
+                              % (q(dep), q(req_from), q(dep),
+                                 q(dep_from) if dep_from is not None else "no `from` address"))
     if record["requires"]:
         checked.append("every `requires` exists in the index and is not yanked")
     records.append(record)
@@ -5062,27 +5208,38 @@ def _release(file, vers):
 
 
 def _record_requires(record, name):
+    """Read the `requires` of a record: each entry is either a version string (legacy) or
+    an object `{"version", "from"}` (RFC #723). Returns {name: version_or_obj}."""
     requires = record.get("requires", {})
-    if type(requires) is not dict or any(
-            type(k) is not str or type(v) is not str for k, v in requires.items()):
+    if type(requires) is not dict:
         raise Refusal("index-invalid", "the index has `requires` of %s %s that is not an "
-                      "object of version texts" % (name, q(record.get("vers"))))
-    if any(not _INDEX_NAME.fullmatch(k) or not _VERS.fullmatch(v) for k, v in requires.items()):
-        # Shown in a terminal and used by `update`: a name and a version, nothing else.
-        raise Refusal("index-invalid", "the index has `requires` of %s %s with a name or a "
-                      "version that is not in the form of one" % (name, q(record.get("vers"))))
+                      "object" % (name, q(record.get("vers"))))
+    for dep, want in requires.items():
+        if not _INDEX_NAME.fullmatch(dep):
+            raise Refusal("index-invalid", "the index has `requires` of %s %s with a name "
+                          "that is not in the form of one" % (name, q(record.get("vers"))))
+        prob = _require_entry_problem(dep, want, require_vers_form=True)
+        if prob:
+            raise Refusal("index-invalid", "the index has %s (in %s %s)"
+                          % (prob, name, q(record.get("vers"))))
     return requires
 
 
 def _record_entry(record, name):
     """The `packages` entry that an index record gives, checked for form, since it goes
-    into a file that the build reads."""
+    into a file that the build reads. `from` is validated on the record here; it is not
+    yet copied into `Rattle.json` until `crates.bzl` accepts that key."""
     url, digest = record.get("url"), record.get("sha256")
     if type(url) is not str or url_problem(url) or type(digest) is not str \
             or not _SHA256.fullmatch(digest):
         raise Refusal("index-invalid", "the index has a record of %s %s whose url or "
                       "sha256 is not in the form that the index requires"
                       % (name, q(record.get("vers"))))
+    if "from" in record:
+        addr = record["from"]
+        if type(addr) is not str or address_problem(addr):
+            raise Refusal("index-invalid", "the index has a record of %s %s with a `from` "
+                          "that is not a valid package address" % (name, q(record.get("vers"))))
     return {"version": record["vers"], "url": url, "sha256": digest}
 
 
@@ -5116,6 +5273,7 @@ class _Resolver:
         self.targets, self.pins = set(targets), dict(pins)
         self.excluded = set()
         self.added = set()
+        self.unchecked_from = []
 
     def newest(self, name):
         """Newest version that `name` may move to, within bounds (the current one if none)."""
@@ -5139,12 +5297,50 @@ class _Resolver:
                 ((n, v), r) for n, (v, r) in sorted(self.fixed.items())] + [
                 ((n, v), self.requires(n, v)) for n, v in sorted(chosen.items())]
             changed = False
+            wanted_from = {}
             for holder, requires in holders:
-                for dep, want in sorted(requires.items()):
+                who = "the program" if holder is None else "%s %s" % holder
+                for dep, raw_want in sorted(requires.items()):
+                    _want, want_from = _require_parts(raw_want)
+                    if want_from is not None:
+                        prev = wanted_from.get(dep)
+                        if prev is not None and prev[1] != want_from:
+                            return holder, (
+                                "%s requires %s from %s, while %s requires %s from %s"
+                                % (prev[0], dep, q(prev[1]), who, dep, q(want_from)))
+                        wanted_from[dep] = (who, want_from)
+            unchecked = set()
+            for holder, requires in holders:
+                who = "the program" if holder is None else "%s %s" % holder
+                for dep, raw_want in sorted(requires.items()):
+                    want, want_from = _require_parts(raw_want)
                     have = chosen.get(dep) or (self.fixed[dep][0] if dep in self.fixed else None)
                     if have is not None and version_satisfies(have, want) is True:
+                        if want_from is not None and dep in self.fixed:
+                            unchecked.add((who, dep, want_from))
+                            continue
+                        if want_from is not None and dep in chosen:
+                            file = self.known.package(dep)
+                            rec = _release(file, chosen[dep])
+                            rec_from = rec.get("from") if rec is not None else None
+                            if rec_from == want_from:
+                                continue
+                            if dep not in self.pins and file is not None:
+                                newer = [v for v in file.versions if _usable(file, v)
+                                         and (dep, v) not in self.excluded
+                                         and _number(v) > _number(have)
+                                         and version_satisfies(v, want) is True
+                                         and _same_line(v, have)
+                                         and _release(file, v).get("from") == want_from]
+                                if newer:
+                                    chosen[dep] = min(newer, key=_number)
+                                    changed = True
+                                    continue
+                            return holder, (
+                                "%s requires %s from %s, while the index lists %s %s under %s"
+                                % (who, dep, q(want_from), dep, chosen[dep],
+                                   q(rec_from) if rec_from is not None else "no `from` address"))
                         continue
-                    who = "the program" if holder is None else "%s %s" % holder
                     if dep in self.fixed or dep in self.pins:
                         return holder, "%s requires %s %s, and %s stays at %s" % (
                             who, dep, want, dep, have)
@@ -5156,6 +5352,15 @@ class _Resolver:
                             and (dep, v) not in self.excluded
                             and version_satisfies(v, want) is True
                             and (have is None or _same_line(v, have))]
+                    if want_from is not None:
+                        from_fits = [v for v in fits if _release(file, v).get("from") == want_from]
+                        if fits and not from_fits:
+                            rec_from = _release(file, fits[0]).get("from")
+                            return holder, (
+                                "%s requires %s from %s, while the index lists %s under %s"
+                                % (who, dep, q(want_from), dep,
+                                   q(rec_from) if rec_from is not None else "no `from` address"))
+                        fits = from_fits
                     if not fits:
                         return holder, ("%s requires %s %s, and no version of %s meets that "
                                         "and is compatible with the %s that is listed or "
@@ -5165,6 +5370,7 @@ class _Resolver:
                     chosen[dep] = min(fits, key=_number)
                     changed = True
             if not changed:
+                self.unchecked_from = sorted(unchecked)
                 return None
 
     def run(self):
@@ -5216,12 +5422,15 @@ class _Known:
 def _workspace_root_requires(graph):
     """What the members of a workspace need together: for each package the greatest least
     version that any member asks for, or die if two members ask for versions that no one
-    version meets."""
+    version meets or for different `from` addresses."""
     asked = {}
+    asked_from = {}
     for member in graph["workspace"]["members"]:
         for edge in member["dependencies"]:
             if edge["req"] is not None:
                 asked.setdefault(edge["name"], {})[member["path"]] = edge["req"]
+                if "from" in edge:
+                    asked_from.setdefault(edge["name"], {})[member["path"]] = edge["from"]
     root = {}
     for dep, who in sorted(asked.items()):
         top = max(who.values(), key=lambda v: _number(v) if _VERS.fullmatch(v) else (-1,))
@@ -5230,7 +5439,16 @@ def _workspace_root_requires(graph):
             if _VERS.fullmatch(top) and _VERS.fullmatch(want) and not _same_line(top, want):
                 die("the members need %s in versions that no one version meets: %s asks for "
                     "%s, and %s asks for %s" % (dep, q(path), want, q(keeper), top))
-        root[dep] = top
+        addrs = asked_from.get(dep, {})
+        chosen_from = None
+        if addrs:
+            first_path, first_addr = next(iter(sorted(addrs.items())))
+            for path, addr in sorted(addrs.items()):
+                if addr != first_addr:
+                    die("the members need %s from different addresses: %s asks for %s, "
+                        "and %s asks for %s" % (dep, q(first_path), q(first_addr), q(path), q(addr)))
+            chosen_from = first_addr
+        root[dep] = {"version": top, "from": chosen_from} if chosen_from is not None else top
     return root
 
 
@@ -5298,7 +5516,7 @@ def plan_update(folder, index, names, precise, recursive):
             movable[name] = entry["version"]
             continue
         if node["dependencies"] is not None:
-            requires = {e["name"]: e["req"] for e in node["dependencies"]}
+            requires = {e["name"]: _edge_req(e) for e in node["dependencies"]}
         else:
             old = ({p["name"]: p for p in old_lock["packages"]} if old_lock else {}).get(name)
             if old is None or old.get("version") != node["version"] \
@@ -5348,10 +5566,13 @@ def plan_update(folder, index, names, precise, recursive):
     if ws is not None:
         root = _workspace_root_requires(graph)
     else:
-        root = {e["name"]: e["req"] for e in graph["root"]["dependencies"]
+        root = {e["name"]: _edge_req(e) for e in graph["root"]["dependencies"]
                 if e["req"] is not None}
     resolver = _Resolver(known, root, movable, fixed, targets, pins)
     chosen = resolver.run()
+    for who, dep, want_from in resolver.unchecked_from:
+        lines.append("cargo rattle: warning: %s asks for %s from %s, which was not checked (%s)"
+                     % (who, dep, q(want_from), stays[dep]))
 
     new_packages = dict(packages)
     for name in sorted(chosen):
@@ -5400,9 +5621,15 @@ def plan_update(folder, index, names, precise, recursive):
             requires = fixed[name][1]
         else:
             requires = _record_requires(_release(known.package(name), entry["version"]), name)
+        deps_out = []
+        for d in sorted(requires):
+            req_v, req_f = _require_parts(requires[d])
+            item = {"name": d, "req": req_v}
+            if req_f is not None:
+                item["from"] = req_f
+            deps_out.append(item)
         new_nodes.append({"name": name, "version": entry["version"], "source": source,
-                          "dependencies": [{"name": d, "req": requires[d]}
-                                           for d in sorted(requires)]})
+                          "dependencies": deps_out})
     shaped = {"packages": new_nodes, "root": graph["root"]}
     if ws is not None:
         shaped["workspace"] = graph["workspace"]
