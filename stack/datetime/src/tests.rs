@@ -1,6 +1,8 @@
-//! Dates, zones and RFC 3339 text against instants worked out by hand.
+//! Dates, zones, RFC 3339 text and HTTP dates against instants worked out by
+//! hand.
 
 use crate::calendar::{is_leap, Date, Weekday};
+use crate::http;
 use crate::zone::{Offset, Zone, ZoneError};
 use crate::DateTime;
 
@@ -284,4 +286,18 @@ fn an_offset_with_seconds_is_written_in_whole_minutes_and_utc_keeps_the_instant(
     // Writing it in UTC first keeps the instant.
     let utc = DateTime::from_unix(time.unix(), time.nanos(), Offset::UTC).unwrap();
     assert_eq!(DateTime::parse_rfc3339(&utc.rfc3339()).map(|t| t.unix()), Some(time.unix()));
+}
+
+#[test]
+fn a_two_digit_year_is_the_one_within_50_years_of_now() {
+    // 2085-01-01: "20" is 2120, 35 years ahead, not 2020, 65 years behind,
+    // which is what its day name (Wednesday, where 2020-11-06 was a Friday)
+    // says it is not.
+    assert_eq!(http::parse("Wednesday, 06-Nov-20 08:49:37 GMT", 3_629_145_600), Some(4_760_326_177));
+    // 1994-11-06: "00" is 2000, whose 29 February exists, six years ahead;
+    // 1900, the year in the century of `now` with those digits, had none.
+    assert_eq!(http::parse("Tuesday, 29-Feb-00 00:00:00 GMT", 784_111_777), Some(951_782_400));
+    // A date more than 50 years ahead is still the year before: from 2085
+    // "99" would be 2199, past 2135, so it reads 2099.
+    assert_eq!(http::parse("Thursday, 01-Jan-99 00:00:00 GMT", 3_629_145_600), Some(4_070_908_800));
 }

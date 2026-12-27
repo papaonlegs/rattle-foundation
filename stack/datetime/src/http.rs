@@ -2,7 +2,7 @@
 //!
 //! Owns: `parse` and `format`. No clock: "now" is an argument. Never
 //! absorbs: the calendar (`calendar`) or reading the clock (the caller).
-//! The properties it keeps, tested in `files/src/tests.rs`: `parse` takes all three
+//! The properties it keeps, tested in `files/src/tests.rs` and `tests.rs`: `parse` takes all three
 //! formats (`Sun, 06 Nov 1994 08:49:37 GMT`, `Sunday, 06-Nov-94 08:49:37
 //! GMT`, `Sun Nov  6 08:49:37 1994`) and nothing else: the grammar is case
 //! sensitive and has no extra blanks, a day must exist in its month (leap
@@ -80,9 +80,13 @@ fn number(s: &str, width: usize) -> Option<i64> {
     s.parse().ok()
 }
 
-/// The first year of the century that `now` is in.
+/// The first year of the century that holds the year 50 years after `now`.
+/// `whole_century(now) + year`, for a two-digit `year`, is then at least 49
+/// years before `now` and at most 149 years after it, so the caller's
+/// correction for a date more than 50 years ahead brings the late ones back
+/// and every year read stays within 50 years of `now`.
 fn whole_century(now: i64) -> i64 {
-    civil(now.div_euclid(86_400)).0.div_euclid(100) * 100
+    (civil(now.div_euclid(86_400)).0 + 50).div_euclid(100) * 100
 }
 
 /// `now` plus 50 years, by the calendar.
